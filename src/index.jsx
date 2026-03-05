@@ -63,11 +63,18 @@ const defaults = {
   cogsFoodPct: 28, cogsPackagingPct: 3,
   rent: 23500, insurance: 1200, tech: 600, utilities: 3500,
   ccFeePct: 2.5, marketing: 3150, wasteMaint: 1800,
-  cook1: 3467, cook2: 3120, partTime: 1200, gmSalary: 4000, mktgSalary: 4000,
+  cook1Rate: 18, cook1Hrs: 40,
+  cook2Rate: 17, cook2Hrs: 40,
+  ptRate: 16,   ptHrs: 15,
+  gmRate: 25,   gmHrs: 40,
+  mktgRate: 23, mktgHrs: 40,
 };
 
 const fmt = (n) => { const s = "$" + Math.round(Math.abs(n)).toLocaleString(); return n < 0 ? `(${s})` : s; };
 const pct = (n) => `${n.toFixed(1)}%`;
+
+const weeksPerMonth = 52 / 12;
+function workerMonthly(rate, hrs) { return rate * hrs * weeksPerMonth; }
 
 function compute(cfg, guestsPerDay, days) {
   const openDays = Object.values(days).filter(d => d.open).length;
@@ -81,7 +88,12 @@ function compute(cfg, guestsPerDay, days) {
   const ccFees = revenue * (cfg.ccFeePct / 100);
   const fixedExp = cfg.rent + cfg.insurance + cfg.tech;
   const varExp = cfg.utilities + ccFees + cfg.marketing + cfg.wasteMaint;
-  const laborExp = cfg.cook1 + cfg.cook2 + cfg.partTime + cfg.gmSalary + cfg.mktgSalary;
+  const cook1 = workerMonthly(cfg.cook1Rate, cfg.cook1Hrs);
+  const cook2 = workerMonthly(cfg.cook2Rate, cfg.cook2Hrs);
+  const pt    = workerMonthly(cfg.ptRate,    cfg.ptHrs);
+  const gm    = workerMonthly(cfg.gmRate,    cfg.gmHrs);
+  const mktg  = workerMonthly(cfg.mktgRate,  cfg.mktgHrs);
+  const laborExp = cook1 + cook2 + pt + gm + mktg;
   const totalExp = fixedExp + varExp + laborExp;
   const ebitda = grossProfit - totalExp;
   const margin = revenue > 0 ? (ebitda / revenue) * 100 : 0;
@@ -92,7 +104,8 @@ function compute(cfg, guestsPerDay, days) {
   return { avgTicket, monthlyGuests: Math.round(monthlyGuests), revenue, cogs, grossProfit,
     grossMargin: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
     ccFees, totalExp, ebitda, margin, breakEvenGuests,
-    daysPerMonth: Math.round(daysPerMonth), openDays };
+    daysPerMonth: Math.round(daysPerMonth), openDays,
+    cook1, cook2, pt, gm, mktg, kitchenLabor: cook1 + cook2 + pt, cfSalaries: gm + mktg };
 }
 
 // ─── Hourly Modal ─────────────────────────────────────────────────────────────
@@ -400,7 +413,8 @@ export default function BurritoBearSim() {
     <div style={S.root}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Bebas+Neue&display=swap');
-        * { box-sizing:border-box; }
+        * { box-sizing:border-box; margin:0; padding:0; }
+        body { background:${C.bg}; }
         ::-webkit-scrollbar { width:5px; background:${C.bg}; }
         ::-webkit-scrollbar-thumb { background:${C.border}; border-radius:3px; }
         input[type=range] { -webkit-appearance:none; appearance:none; background:${C.borderBright}; border-radius:4px; height:4px; }
@@ -532,11 +546,29 @@ export default function BurritoBearSim() {
 
           <div style={S.sec}>
             <div style={S.secTitle}>Labor</div>
-            <Field label="Cook 1 (full-time)"><NumInput value={cfg.cook1} onChange={set("cook1")} step={100} /></Field>
-            <Field label="Cook 2 (full-time)"><NumInput value={cfg.cook2} onChange={set("cook2")} step={100} /></Field>
-            <Field label="PT weekend help"><NumInput value={cfg.partTime} onChange={set("partTime")} step={100} /></Field>
-            <Field label="GM salary (fixed)"><NumInput value={cfg.gmSalary} onChange={set("gmSalary")} step={100} /></Field>
-            <Field label="Marketing CF salary"><NumInput value={cfg.mktgSalary} onChange={set("mktgSalary")} step={100} /></Field>
+            {[
+              { label: "Cook 1", rateKey: "cook1Rate", hrsKey: "cook1Hrs", maxHrs: 60 },
+              { label: "Cook 2", rateKey: "cook2Rate", hrsKey: "cook2Hrs", maxHrs: 60 },
+              { label: "PT Help", rateKey: "ptRate",   hrsKey: "ptHrs",   maxHrs: 40 },
+              { label: "GM",      rateKey: "gmRate",   hrsKey: "gmHrs",   maxHrs: 60 },
+              { label: "Marketing", rateKey: "mktgRate", hrsKey: "mktgHrs", maxHrs: 60 },
+            ].map(({ label, rateKey, hrsKey, maxHrs }) => {
+              const monthly = Math.round(workerMonthly(cfg[rateKey], cfg[hrsKey]));
+              return (
+                <div key={label} style={{ marginBottom: 18, paddingBottom: 16, borderBottom: `1px solid ${C.border}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <span style={{ fontSize: 11, color: C.text, letterSpacing: "0.08em", textTransform: "uppercase" }}>{label}</span>
+                    <span style={{ fontSize: 11, color: C.yellow, fontWeight: 700 }}>{fmt(monthly)}/mo</span>
+                  </div>
+                  <Field label="Hourly rate" value={`$${cfg[rateKey]}/hr`}>
+                    <SliderInput value={cfg[rateKey]} onChange={set(rateKey)} min={10} max={60} step={0.5} />
+                  </Field>
+                  <Field label="Hours / week" value={`${cfg[hrsKey]} hrs`}>
+                    <SliderInput value={cfg[hrsKey]} onChange={set(hrsKey)} min={1} max={maxHrs} step={1} />
+                  </Field>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -614,8 +646,8 @@ export default function BurritoBearSim() {
               <PnlRow label={`— CC Fees (${cfg.ccFeePct}%)`} value={`(${fmt(res.ccFees)})`} alt />
               <PnlRow label="— Marketing" value={`(${fmt(cfg.marketing)})`} />
               <PnlRow label="— Waste & Maint." value={`(${fmt(cfg.wasteMaint)})`} alt />
-              <PnlRow label="— Kitchen Labor" value={`(${fmt(cfg.cook1+cfg.cook2+cfg.partTime)})`} />
-              <PnlRow label="— CF Salaries" value={`(${fmt(cfg.gmSalary+cfg.mktgSalary)})`} alt />
+              <PnlRow label="— Kitchen Labor" value={`(${fmt(res.kitchenLabor)})`} />
+              <PnlRow label="— CF Salaries" value={`(${fmt(res.cfSalaries)})`} alt />
               <PnlRow label="NET EBITDA" value={`${isProfit?"+":""}${fmt(res.ebitda)}`} bold highlight={isProfit?"profit":"loss"} color={isProfit ? C.green : C.red} />
             </div>
             <div>
