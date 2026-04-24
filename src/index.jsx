@@ -75,6 +75,82 @@ const defaults = {
   mktgRate: 23, mktgHrs: 40,
 };
 
+const scenarioOrder = ["fail", "breakeven", "solid", "bull"];
+const scenarioPresets = {
+  fail: {
+    label: "Fail",
+    color: C.red,
+    guests: 100,
+    deliveryOrders: 10,
+    cfg: {
+      avgBurritos: 1.2, drinkPrice: 4.75, avgDrinks: 0.25, tipPct: 5, weekendTrafficBumpPct: 5,
+      deliveryMenuUpliftPct: 0, deliveryAppFeePct: 30, deliveryAppTaxPct: 8.875,
+      cogsFoodPct: 38, cogsPackagingPct: 5,
+      rent: 17000, insurance: 1200, tech: 600, utilities: 4400,
+      ccFeePct: 3, marketing: 1200, wasteMaint: 2600,
+      cook1Rate: 18, cook1Hrs: 30,
+      cook2Rate: 17, cook2Hrs: 12,
+      ptRate: 16, ptHrs: 4,
+      gmRate: 25, gmHrs: 35,
+      mktgRate: 23, mktgHrs: 6,
+    },
+  },
+  breakeven: {
+    label: "Breakeven",
+    color: C.yellow,
+    guests: 125,
+    deliveryOrders: 35,
+    cfg: {
+      avgBurritos: 1.5, drinkPrice: 5, avgDrinks: 0.45, tipPct: 9, weekendTrafficBumpPct: 12,
+      deliveryMenuUpliftPct: 0, deliveryAppFeePct: 27, deliveryAppTaxPct: 8.875,
+      cogsFoodPct: 34, cogsPackagingPct: 4,
+      rent: 17000, insurance: 1200, tech: 600, utilities: 3900,
+      ccFeePct: 2.8, marketing: 1700, wasteMaint: 2100,
+      cook1Rate: 18, cook1Hrs: 34,
+      cook2Rate: 17, cook2Hrs: 22,
+      ptRate: 16, ptHrs: 8,
+      gmRate: 25, gmHrs: 38,
+      mktgRate: 23, mktgHrs: 12,
+    },
+  },
+  solid: {
+    label: "Solid",
+    color: C.green,
+    guests: 350,
+    deliveryOrders: 120,
+    cfg: {
+      avgBurritos: 2, drinkPrice: 5.50, avgDrinks: 0.8, tipPct: 15, weekendTrafficBumpPct: 25,
+      deliveryMenuUpliftPct: 0, deliveryAppFeePct: 23, deliveryAppTaxPct: 8.875,
+      cogsFoodPct: 28, cogsPackagingPct: 3,
+      rent: 17000, insurance: 1200, tech: 600, utilities: 3500,
+      ccFeePct: 2.5, marketing: 3150, wasteMaint: 1800,
+      cook1Rate: 18, cook1Hrs: 40,
+      cook2Rate: 17, cook2Hrs: 40,
+      ptRate: 16, ptHrs: 15,
+      gmRate: 25, gmHrs: 40,
+      mktgRate: 23, mktgHrs: 40,
+    },
+  },
+  bull: {
+    label: "Bull",
+    color: C.green,
+    guests: 520,
+    deliveryOrders: 240,
+    cfg: {
+      avgBurritos: 2.35, drinkPrice: 6.25, avgDrinks: 1, tipPct: 18, weekendTrafficBumpPct: 45,
+      deliveryMenuUpliftPct: 10, deliveryAppFeePct: 20, deliveryAppTaxPct: 8.875,
+      cogsFoodPct: 25, cogsPackagingPct: 2.5,
+      rent: 17000, insurance: 1200, tech: 750, utilities: 4600,
+      ccFeePct: 2.3, marketing: 5200, wasteMaint: 2600,
+      cook1Rate: 22, cook1Hrs: 50,
+      cook2Rate: 21, cook2Hrs: 48,
+      ptRate: 19, ptHrs: 32,
+      gmRate: 32, gmHrs: 50,
+      mktgRate: 28, mktgHrs: 45,
+    },
+  },
+};
+
 const fmt = (n) => { const s = "$" + Math.round(Math.abs(n)).toLocaleString(); return n < 0 ? `(${s})` : s; };
 const pct = (n) => `${n.toFixed(1)}%`;
 
@@ -406,8 +482,17 @@ export default function BurritoBearSim() {
   const [guests, setGuests] = useState(350);
   const [deliveryOrders, setDeliveryOrders] = useState(120);
   const [modal, setModal]   = useState(null);
+  const [scenario, setScenario] = useState("solid");
 
   const set = useCallback(k => v => setCfg(c => ({ ...c, [k]: v })), []);
+  const applyScenario = useCallback((key) => {
+    const preset = scenarioPresets[key];
+    if (!preset) return;
+    setCfg(c => ({ ...c, ...preset.cfg, burritoPrice: c.burritoPrice }));
+    setGuests(preset.guests);
+    setDeliveryOrders(preset.deliveryOrders);
+    setScenario(key);
+  }, []);
   const res = useMemo(() => compute(cfg, guests, deliveryOrders, days), [cfg, guests, deliveryOrders, days]);
   const isProfit = res.ebitda >= 0;
   const variant  = res.ebitda > 5000 ? "profit" : res.ebitda < -2000 ? "loss" : null;
@@ -456,11 +541,38 @@ export default function BurritoBearSim() {
 
       {/* Header */}
       <div style={S.header}>
-        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:18 }}>
           <div style={S.bear}>🐻</div>
           <div>
             <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:22, letterSpacing:"0.1em" }}>BurritoBear</div>
             <div style={{ fontSize:11, color:C.textDim, letterSpacing:"0.12em", textTransform:"uppercase", marginTop:2 }}>Location Revenue Simulator</div>
+          </div>
+          <div style={{ display:"flex", gap:6, paddingLeft:8, borderLeft:`1px solid ${C.border}` }}>
+            {scenarioOrder.map(key => {
+              const preset = scenarioPresets[key];
+              const active = scenario === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => applyScenario(key)}
+                  style={{
+                    background: active ? `${preset.color}22` : C.card,
+                    border: `1px solid ${active ? preset.color : C.border}`,
+                    borderRadius: 6,
+                    color: active ? preset.color : C.textDim,
+                    fontFamily: "'DM Mono',monospace",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                    padding: "7px 9px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div style={{ textAlign:"right" }}>
