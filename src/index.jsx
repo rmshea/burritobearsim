@@ -26,15 +26,18 @@ function buildCurve(pts) {
   return arr;
 }
 
+const trafficAssumption = "4th Ave near Union Square · 7am-7pm · weekday commute/lunch + Greenmarket lift";
+const deliveryAssumption = "Delivery apps modeled separately from in-restaurant traffic · NYC capped basic fee stack";
+
 function getCurveForDay(day, start, end) {
   const base = {
-    Mon: buildCurve([[7,2],[8,5],[9,7],[10,7],[11,8],[12,8],[13,6],[14,4]]),
-    Tue: buildCurve([[7,2],[8,5],[9,7],[10,7],[11,8],[12,8],[13,6],[14,4]]),
-    Wed: buildCurve([[7,1],[8,3],[9,5],[10,6],[11,7],[12,8],[13,7],[14,5],[15,4],[16,3],[17,4],[18,5],[19,6],[20,5],[21,4],[22,2]]),
-    Thu: buildCurve([[7,1],[8,3],[9,5],[10,6],[11,7],[12,8],[13,7],[14,5],[15,4],[16,3],[17,4],[18,5],[19,7],[20,7],[21,6],[22,5],[23,4],[24,2]]),
-    Fri: buildCurve([[7,1],[8,3],[9,5],[10,6],[11,7],[12,8],[13,7],[14,5],[15,4],[16,3],[17,4],[18,5],[19,7],[20,8],[21,9],[22,9],[23,10],[24,10],[25,8],[26,4]]),
-    Sat: buildCurve([[7,2],[8,4],[9,6],[10,7],[11,8],[12,9],[13,8],[14,7],[15,6],[16,5],[17,5],[18,6],[19,8],[20,9],[21,10],[22,10],[23,10],[24,9],[25,7],[26,4]]),
-    Sun: buildCurve([[8,2],[9,5],[10,8],[11,10],[12,10],[13,9],[14,7],[15,4]]),
+    Mon: buildCurve([[7,3],[8,7],[9,8],[10,8],[11,9],[12,11],[13,10],[14,8],[15,7],[16,7],[17,8],[18,6]]),
+    Tue: buildCurve([[7,4],[8,8],[9,7],[10,5],[11,6],[12,9],[13,10],[14,7],[15,5],[16,5],[17,8],[18,7]]),
+    Wed: buildCurve([[7,3],[8,7],[9,8],[10,9],[11,10],[12,11],[13,10],[14,8],[15,7],[16,7],[17,8],[18,6]]),
+    Thu: buildCurve([[7,4],[8,8],[9,7],[10,5],[11,6],[12,9],[13,10],[14,7],[15,5],[16,6],[17,9],[18,8]]),
+    Fri: buildCurve([[7,4],[8,8],[9,8],[10,8],[11,9],[12,11],[13,11],[14,8],[15,7],[16,8],[17,10],[18,9]]),
+    Sat: buildCurve([[7,2],[8,5],[9,8],[10,11],[11,12],[12,12],[13,11],[14,10],[15,9],[16,8],[17,7],[18,5]]),
+    Sun: buildCurve([[7,1],[8,3],[9,5],[10,7],[11,9],[12,10],[13,9],[14,8],[15,6],[16,5],[17,5],[18,4]]),
   }[day] || new Array(27).fill(0);
 
   const result = [...base];
@@ -45,13 +48,13 @@ function getCurveForDay(day, start, end) {
 }
 
 const defaultDays = {
-  Mon: { open: false, start: 7, end: 15 },
-  Tue: { open: false, start: 7, end: 15 },
-  Wed: { open: true,  start: 7, end: 23 },
-  Thu: { open: true,  start: 7, end: 24 },
-  Fri: { open: true,  start: 7, end: 26 },
-  Sat: { open: true,  start: 7, end: 26 },
-  Sun: { open: true,  start: 8, end: 16 },
+  Mon: { open: true, start: 7, end: 19 },
+  Tue: { open: true, start: 7, end: 19 },
+  Wed: { open: true, start: 7, end: 19 },
+  Thu: { open: true, start: 7, end: 19 },
+  Fri: { open: true, start: 7, end: 19 },
+  Sat: { open: true, start: 7, end: 19 },
+  Sun: { open: true, start: 7, end: 19 },
 };
 
 const defaultCurves = Object.fromEntries(
@@ -59,9 +62,11 @@ const defaultCurves = Object.fromEntries(
 );
 
 const defaults = {
-  burritoPrice: 7.50, avgBurritos: 2, drinkPrice: 5.50, avgDrinks: 0.8,
+  burritoPrice: 7.50, avgBurritos: 2, drinkPrice: 5.50, avgDrinks: 0.8, tipPct: 15,
+  weekendTrafficBumpPct: 25,
+  deliveryMenuUpliftPct: 0, deliveryAppFeePct: 23, deliveryAppTaxPct: 8.875,
   cogsFoodPct: 28, cogsPackagingPct: 3,
-  rent: 23500, insurance: 1200, tech: 600, utilities: 3500,
+  rent: 17000, insurance: 1200, tech: 600, utilities: 3500,
   ccFeePct: 2.5, marketing: 3150, wasteMaint: 1800,
   cook1Rate: 18, cook1Hrs: 40,
   cook2Rate: 17, cook2Hrs: 40,
@@ -75,19 +80,35 @@ const pct = (n) => `${n.toFixed(1)}%`;
 
 const weeksPerMonth = 52 / 12;
 function workerMonthly(rate, hrs) { return rate * hrs * weeksPerMonth; }
+const isWeekend = day => day === "Sat" || day === "Sun";
+const guestFactorForDay = (day, cfg) => isWeekend(day) ? 1 + cfg.weekendTrafficBumpPct / 100 : 1;
+const inStoreGuestsForDay = (day, baseGuests, cfg) => baseGuests * guestFactorForDay(day, cfg);
 
-function compute(cfg, guestsPerDay, days) {
+function compute(cfg, guestsPerDay, deliveryOrdersPerDay, days) {
   const openDays = Object.values(days).filter(d => d.open).length;
   const daysPerMonth = openDays * (52 / 12);
-  const avgTicket = cfg.burritoPrice * cfg.avgBurritos + cfg.drinkPrice * cfg.avgDrinks;
-  const monthlyGuests = guestsPerDay * daysPerMonth;
-  const revenue = monthlyGuests * avgTicket;
+  const menuTicket = cfg.burritoPrice * cfg.avgBurritos + cfg.drinkPrice * cfg.avgDrinks;
+  const tipPerGuest = menuTicket * (cfg.tipPct / 100);
+  const avgTicket = menuTicket + tipPerGuest;
+  const deliveryTicket = menuTicket * (1 + cfg.deliveryMenuUpliftPct / 100);
+  const weeklyGuestFactor = DAYS.reduce((sum, day) => sum + (days[day]?.open ? guestFactorForDay(day, cfg) : 0), 0);
+  const weeklyGuests = guestsPerDay * weeklyGuestFactor;
+  const monthlyGuests = weeklyGuests * weeksPerMonth;
+  const monthlyDeliveryOrders = deliveryOrdersPerDay * daysPerMonth;
+  const inStoreRevenue = monthlyGuests * avgTicket;
+  const deliveryRevenue = monthlyDeliveryOrders * deliveryTicket;
+  const revenue = inStoreRevenue + deliveryRevenue;
+  const menuRevenue = monthlyGuests * menuTicket;
+  const deliveryMenuRevenue = monthlyDeliveryOrders * menuTicket;
+  const tipPayout = monthlyGuests * tipPerGuest;
+  const deliveryAppFees = deliveryRevenue * (cfg.deliveryAppFeePct / 100);
+  const deliveryAppTax = deliveryRevenue * (cfg.deliveryAppTaxPct / 100);
   const cogsPct = (cfg.cogsFoodPct + cfg.cogsPackagingPct) / 100;
-  const cogs = revenue * cogsPct;
+  const cogs = (menuRevenue + deliveryMenuRevenue) * cogsPct;
   const grossProfit = revenue - cogs;
-  const ccFees = revenue * (cfg.ccFeePct / 100);
+  const ccFees = inStoreRevenue * (cfg.ccFeePct / 100);
   const fixedExp = cfg.rent + cfg.insurance + cfg.tech;
-  const varExp = cfg.utilities + ccFees + cfg.marketing + cfg.wasteMaint;
+  const varExp = cfg.utilities + ccFees + cfg.marketing + cfg.wasteMaint + tipPayout + deliveryAppFees;
   const cook1 = workerMonthly(cfg.cook1Rate, cfg.cook1Hrs);
   const cook2 = workerMonthly(cfg.cook2Rate, cfg.cook2Hrs);
   const pt    = workerMonthly(cfg.ptRate,    cfg.ptHrs);
@@ -98,10 +119,15 @@ function compute(cfg, guestsPerDay, days) {
   const ebitda = grossProfit - totalExp;
   const margin = revenue > 0 ? (ebitda / revenue) * 100 : 0;
   const fixedTotal = cfg.rent + cfg.insurance + cfg.tech + cfg.utilities + cfg.marketing + cfg.wasteMaint + laborExp;
-  const netMarginPct = 1 - cogsPct - cfg.ccFeePct / 100;
-  const breakEvenGuests = daysPerMonth > 0 && avgTicket > 0
-    ? Math.ceil((fixedTotal / netMarginPct) / (avgTicket * daysPerMonth)) : 0;
-  return { avgTicket, monthlyGuests: Math.round(monthlyGuests), revenue, cogs, grossProfit,
+  const inStoreContribution = menuTicket * (1 - cogsPct) - avgTicket * (cfg.ccFeePct / 100);
+  const deliveryContribution = deliveryTicket - menuTicket * cogsPct - deliveryTicket * (cfg.deliveryAppFeePct / 100);
+  const deliveryContributionMonthly = deliveryContribution * monthlyDeliveryOrders;
+  const breakEvenBase = Math.max(0, fixedTotal - deliveryContributionMonthly);
+  const breakEvenGuests = weeklyGuestFactor > 0 && inStoreContribution > 0
+    ? Math.ceil(breakEvenBase / (inStoreContribution * weeklyGuestFactor * weeksPerMonth)) : 0;
+  return { menuTicket, tipPerGuest, avgTicket, deliveryTicket, monthlyGuests: Math.round(monthlyGuests),
+    monthlyDeliveryOrders: Math.round(monthlyDeliveryOrders), revenue, inStoreRevenue, deliveryRevenue, menuRevenue,
+    deliveryMenuRevenue, tipPayout, deliveryAppFees, deliveryAppTax, cogs, grossProfit,
     grossMargin: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
     ccFees, totalExp, ebitda, margin, breakEvenGuests,
     daysPerMonth: Math.round(daysPerMonth), openDays,
@@ -317,7 +343,7 @@ function TrafficGauge({ guests, breakeven }) {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-        <span style={{ fontSize: 11, letterSpacing: "0.14em", textTransform: "uppercase", color: C.textDim }}>DAILY TRAFFIC GAUGE</span>
+        <span style={{ fontSize: 11, letterSpacing: "0.14em", textTransform: "uppercase", color: C.textDim }}>WEEKDAY BASELINE GAUGE</span>
         <span style={{ fontSize: 11, fontWeight: 700, color: sc, background: `${sc}18`, padding: "3px 10px", borderRadius: 4, border: `1px solid ${sc}40` }}>{status.toUpperCase()}</span>
       </div>
       <div style={{ position: "relative", height: 28, borderRadius: 14, background: "#1A1612", border: `1px solid ${C.border}`, overflow: "hidden", marginBottom: 10 }}>
@@ -336,9 +362,9 @@ function TrafficGauge({ guests, breakeven }) {
   );
 }
 
-function SensitivityChart({ cfg, days, breakeven }) {
+function SensitivityChart({ cfg, days, deliveryOrders, breakeven }) {
   const pts = [50,100,150,200,250,300,350,400,450,500,600,700];
-  const results = pts.map(g => ({ g, ...compute(cfg, g, days) }));
+  const results = pts.map(g => ({ g, ...compute(cfg, g, deliveryOrders, days) }));
   const maxAbs = Math.max(...results.map(r => Math.abs(r.ebitda)));
   return (
     <div>
@@ -378,12 +404,15 @@ export default function BurritoBearSim() {
   const [days, setDays]     = useState(defaultDays);
   const [curves, setCurves] = useState(defaultCurves);
   const [guests, setGuests] = useState(350);
+  const [deliveryOrders, setDeliveryOrders] = useState(120);
   const [modal, setModal]   = useState(null);
 
   const set = useCallback(k => v => setCfg(c => ({ ...c, [k]: v })), []);
-  const res = useMemo(() => compute(cfg, guests, days), [cfg, guests, days]);
+  const res = useMemo(() => compute(cfg, guests, deliveryOrders, days), [cfg, guests, deliveryOrders, days]);
   const isProfit = res.ebitda >= 0;
   const variant  = res.ebitda > 5000 ? "profit" : res.ebitda < -2000 ? "loss" : null;
+  const additionalGuestMargin = res.menuTicket * (1 - (cfg.cogsFoodPct + cfg.cogsPackagingPct) / 100) - res.avgTicket * (cfg.ccFeePct / 100);
+  const additionalDeliveryMargin = res.deliveryTicket - res.menuTicket * ((cfg.cogsFoodPct + cfg.cogsPackagingPct) / 100) - res.deliveryTicket * (cfg.deliveryAppFeePct / 100);
 
   const toggleDay = day => setDays(d => ({ ...d, [day]: { ...d[day], open: !d[day].open } }));
   const setDayHour = (day, field, val) => {
@@ -448,12 +477,18 @@ export default function BurritoBearSim() {
 
           <div style={S.sec}>
             <div style={S.secTitle}>Daily Guest Simulator</div>
-            <Field label="Guests per day" value={`${guests} guests`}>
+            <Field label="Weekday in-store guests / day" value={`${guests} guests`}>
               <SliderInput value={guests} onChange={setGuests} min={25} max={800} step={5} />
               <div style={{ display:"flex", justifyContent:"space-between", fontSize:10, color:C.textFaint, marginTop:4 }}>
                 <span>25</span><span>breakeven: {res.breakEvenGuests}</span><span>800</span>
               </div>
             </Field>
+            <Field label="Weekend traffic bump" value={`+${cfg.weekendTrafficBumpPct}%`}>
+              <SliderInput value={cfg.weekendTrafficBumpPct} onChange={set("weekendTrafficBumpPct")} min={0} max={80} step={1} />
+            </Field>
+            <div style={{ fontSize:11, color:C.textDim, background:C.orangeGlow, border:`1px solid ${C.border}`, borderRadius:6, padding:"8px 12px" }}>
+              Weekend in-store traffic: <span style={{ color:C.yellow, fontWeight:700 }}>{Math.round(inStoreGuestsForDay("Sat", guests, cfg))} guests/day</span>
+            </div>
           </div>
           <div style={S.divider} />
 
@@ -471,8 +506,34 @@ export default function BurritoBearSim() {
             <Field label="Avg drinks / guest" value={cfg.avgDrinks.toFixed(1)}>
               <SliderInput value={cfg.avgDrinks} onChange={set("avgDrinks")} min={0} max={2} step={0.1} />
             </Field>
+            <Field label="Avg tip assumption" value={`${cfg.tipPct}%`}>
+              <SliderInput value={cfg.tipPct} onChange={set("tipPct")} min={0} max={30} step={0.5} />
+            </Field>
             <div style={{ fontSize:11, color:C.textDim, background:C.orangeGlow, border:`1px solid ${C.border}`, borderRadius:6, padding:"8px 12px" }}>
               Avg ticket: <span style={{ color:C.yellow, fontWeight:700 }}>${res.avgTicket.toFixed(2)}</span>
+              <span style={{ color:C.textFaint }}> · ${res.menuTicket.toFixed(2)} menu + ${res.tipPerGuest.toFixed(2)} tip</span>
+            </div>
+          </div>
+          <div style={S.divider} />
+
+          <div style={S.sec}>
+            <div style={S.secTitle}>Delivery Apps</div>
+            <Field label="App orders / day" value={`${deliveryOrders} orders`}>
+              <SliderInput value={deliveryOrders} onChange={setDeliveryOrders} min={0} max={600} step={5} />
+            </Field>
+            <Field label="Delivery menu uplift" value={`${cfg.deliveryMenuUpliftPct}%`}>
+              <SliderInput value={cfg.deliveryMenuUpliftPct} onChange={set("deliveryMenuUpliftPct")} min={0} max={30} step={0.5} />
+            </Field>
+            <Field label="App fee / commission" value={`${cfg.deliveryAppFeePct}%`}>
+              <SliderInput value={cfg.deliveryAppFeePct} onChange={set("deliveryAppFeePct")} min={0} max={45} step={0.5} />
+            </Field>
+            <Field label="Delivery app tax" value={`${cfg.deliveryAppTaxPct}%`}>
+              <SliderInput value={cfg.deliveryAppTaxPct} onChange={set("deliveryAppTaxPct")} min={0} max={15} step={0.125} />
+            </Field>
+            <div style={{ fontSize:11, color:C.textDim, background:C.orangeGlow, border:`1px solid ${C.border}`, borderRadius:6, padding:"8px 12px", lineHeight:1.6 }}>
+              Delivery ticket: <span style={{ color:C.yellow, fontWeight:700 }}>${res.deliveryTicket.toFixed(2)}</span>
+              <span style={{ color:C.textFaint }}> · app margin ${additionalDeliveryMargin.toFixed(2)}/order</span>
+              <div style={{ color:C.textFaint }}>{deliveryAssumption}</div>
             </div>
           </div>
           <div style={S.divider} />
@@ -494,6 +555,7 @@ export default function BurritoBearSim() {
             <div style={{ fontSize:10, color:C.textDim, marginBottom:12 }}>
               {res.openDays} open days · ~{res.daysPerMonth} days/mo
               <span style={{ color:C.orange, marginLeft:6 }}>↑ click day to edit hourly traffic</span>
+              <div style={{ marginTop:5, color:C.textFaint }}>{trafficAssumption}</div>
             </div>
             <div style={{ display:"grid", gap:10 }}>
               {DAYS.map(day => {
@@ -578,7 +640,7 @@ export default function BurritoBearSim() {
           {/* KPIs */}
           <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:16, marginBottom:24 }}>
             {[
-              { l:"Monthly Revenue",  v:fmt(res.revenue),    sub:`${res.monthlyGuests.toLocaleString()} guests` },
+              { l:"Monthly Revenue",  v:fmt(res.revenue),    sub:`${res.monthlyGuests.toLocaleString()} guests · ${res.monthlyDeliveryOrders.toLocaleString()} app orders` },
               { l:"Gross Profit",     v:fmt(res.grossProfit), sub:`${pct(res.grossMargin)} margin` },
               { l:"Total Expenses",   v:fmt(res.totalExp),    sub:"after COGS" },
               { l:"Net EBITDA",       v:`${isProfit?"+":""}${fmt(res.ebitda)}`, sub:`${pct(res.margin)} net margin`, variant },
@@ -600,7 +662,8 @@ export default function BurritoBearSim() {
           {/* Weekly shape — clickable day cards */}
           <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:10, padding:"20px 24px", marginBottom:24 }}>
             <div style={{ fontSize:11, letterSpacing:"0.14em", textTransform:"uppercase", color:C.textDim, marginBottom:16 }}>
-              WEEKLY TRAFFIC SHAPE — <span style={{ color:C.orange }}>click any day to edit hourly distribution</span>
+              WEEKLY TRAFFIC SHAPE — IN-RESTAURANT <span style={{ color:C.orange }}>click any day to edit hourly distribution</span>
+              <div style={{ fontSize:10, letterSpacing:"0.08em", marginTop:6, color:C.textFaint, textTransform:"none" }}>{trafficAssumption}</div>
             </div>
             <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:10 }}>
               {DAYS.map(day => {
@@ -609,6 +672,8 @@ export default function BurritoBearSim() {
                 const ws = hrs.map(h => curves[day][h] || 0);
                 const mx = Math.max(...ws, 1);
                 const peakIdx = ws.indexOf(Math.max(...ws));
+                const dailyInStoreGuests = inStoreGuestsForDay(day, guests, cfg);
+                const dailyInStoreSales = dailyInStoreGuests * res.avgTicket;
                 return (
                   <div key={day} className="daycard" onClick={() => d.open && setModal(day)}
                     style={{ background: d.open ? C.surface : "transparent", border:`1px solid ${C.border}`, borderRadius:8, padding:"10px 8px", cursor: d.open ? "pointer" : "default", opacity: d.open ? 1 : 0.3, transition:"border-color 0.15s" }}
@@ -625,11 +690,37 @@ export default function BurritoBearSim() {
                         })}
                       </div>
                       <div style={{ fontSize:9, color:C.textFaint }}>{hourLabel(d.start)}–{hourLabel(d.end)}</div>
+                      <div style={{ fontSize:9, color:C.textFaint, marginTop:2 }}>{Math.round(dailyInStoreGuests)} guests</div>
                       {hrs[peakIdx] !== undefined && <div style={{ fontSize:9, color:C.orange, marginTop:2 }}>peak {hourLabel(hrs[peakIdx])}</div>}
+                      <div style={{ marginTop:6, paddingTop:6, borderTop:`1px solid ${C.border}`, fontSize:9, color:C.green }}>{fmt(dailyInStoreSales)}/day</div>
                     </>) : <div style={{ fontSize:10, color:C.textFaint, marginTop:8 }}>closed</div>}
                   </div>
                 );
               })}
+            </div>
+            <div style={{ marginTop:18, paddingTop:16, borderTop:`1px solid ${C.border}` }}>
+              <div style={{ fontSize:11, letterSpacing:"0.14em", textTransform:"uppercase", color:C.textDim, marginBottom:12 }}>
+                DELIVERY APP ORDERS <span style={{ color:C.textFaint, textTransform:"none", letterSpacing:"0.08em" }}>same open-day cadence, not counted in in-restaurant traffic</span>
+              </div>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:10 }}>
+                {DAYS.map(day => {
+                  const d = days[day];
+                  const dailyInStoreSales = inStoreGuestsForDay(day, guests, cfg) * res.avgTicket;
+                  const dailyDeliverySales = deliveryOrders * res.deliveryTicket;
+                  const dailyTotalSales = dailyInStoreSales + dailyDeliverySales;
+                  return (
+                    <div key={day} style={{ background: d.open ? C.surface : "transparent", border:`1px solid ${C.border}`, borderRadius:8, padding:"10px 8px", opacity: d.open ? 1 : 0.3 }}>
+                      <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.1em", color: d.open ? C.yellow : C.textFaint, marginBottom:8 }}>{day.toUpperCase()}</div>
+                      {d.open ? (<>
+                        <div style={{ fontSize:18, fontWeight:700, color:C.text, lineHeight:1 }}>{deliveryOrders}</div>
+                        <div style={{ fontSize:9, color:C.textFaint, marginTop:4 }}>orders/day</div>
+                        <div style={{ fontSize:9, color:C.orange, marginTop:4 }}>{fmt(dailyDeliverySales)}/day</div>
+                        <div style={{ marginTop:6, paddingTop:6, borderTop:`1px solid ${C.border}`, fontSize:9, color:C.green }}>total {fmt(dailyTotalSales)}/day</div>
+                      </>) : <div style={{ fontSize:10, color:C.textFaint, marginTop:8 }}>closed</div>}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -638,21 +729,26 @@ export default function BurritoBearSim() {
             <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:10, overflow:"hidden" }}>
               <div style={{ padding:"14px 20px", borderBottom:`1px solid ${C.border}`, fontSize:11, letterSpacing:"0.12em", textTransform:"uppercase", color:C.textDim }}>Monthly P&L</div>
               <PnlRow label="Total Revenue" value={fmt(res.revenue)} bold alt />
+              <PnlRow label="— In-Restaurant Sales" value={fmt(res.inStoreRevenue)} />
+              <PnlRow label="— Delivery App Sales" value={fmt(res.deliveryRevenue)} alt />
               <PnlRow label={`COGS (${cfg.cogsFoodPct+cfg.cogsPackagingPct}%)`} value={`(${fmt(res.cogs)})`} color={C.red} />
               <PnlRow label="Gross Profit" value={fmt(res.grossProfit)} bold alt color={C.yellow} />
               <PnlRow label="— Rent" value={`(${fmt(cfg.rent)})`} />
               <PnlRow label="— Insurance + Tech" value={`(${fmt(cfg.insurance+cfg.tech)})`} alt />
               <PnlRow label="— Utilities" value={`(${fmt(cfg.utilities)})`} />
               <PnlRow label={`— CC Fees (${cfg.ccFeePct}%)`} value={`(${fmt(res.ccFees)})`} alt />
-              <PnlRow label="— Marketing" value={`(${fmt(cfg.marketing)})`} />
-              <PnlRow label="— Waste & Maint." value={`(${fmt(cfg.wasteMaint)})`} alt />
-              <PnlRow label="— Kitchen Labor" value={`(${fmt(res.kitchenLabor)})`} />
-              <PnlRow label="— CF Salaries" value={`(${fmt(res.cfSalaries)})`} alt />
+              <PnlRow label={`— Tips Paid Out (${cfg.tipPct}%)`} value={`(${fmt(res.tipPayout)})`} />
+              <PnlRow label={`— Delivery App Fees (${cfg.deliveryAppFeePct}%)`} value={`(${fmt(res.deliveryAppFees)})`} alt />
+              <PnlRow label={`Delivery App Tax (${cfg.deliveryAppTaxPct}%)`} value={`${fmt(res.deliveryAppTax)} collected/remitted`} color={C.textDim} />
+              <PnlRow label="— Marketing" value={`(${fmt(cfg.marketing)})`} alt />
+              <PnlRow label="— Waste & Maint." value={`(${fmt(cfg.wasteMaint)})`} />
+              <PnlRow label="— Kitchen Labor" value={`(${fmt(res.kitchenLabor)})`} alt />
+              <PnlRow label="— CF Salaries" value={`(${fmt(res.cfSalaries)})`} />
               <PnlRow label="NET EBITDA" value={`${isProfit?"+":""}${fmt(res.ebitda)}`} bold highlight={isProfit?"profit":"loss"} color={isProfit ? C.green : C.red} />
             </div>
             <div>
               <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:10, padding:"24px", marginBottom:20 }}>
-                <SensitivityChart cfg={cfg} days={days} breakeven={res.breakEvenGuests} />
+                <SensitivityChart cfg={cfg} days={days} deliveryOrders={deliveryOrders} breakeven={res.breakEvenGuests} />
               </div>
               <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:10, padding:"18px 20px" }}>
                 <div style={{ fontSize:11, letterSpacing:"0.14em", textTransform:"uppercase", color:C.textDim, marginBottom:16 }}>Key Thresholds</div>
@@ -674,7 +770,7 @@ export default function BurritoBearSim() {
                 ))}
                 <div style={{ marginTop:14, paddingTop:12, borderTop:`1px solid ${C.border}`, fontSize:10, color:C.textFaint, lineHeight:1.7 }}>
                   {guests < res.breakEvenGuests ? `Need ${res.breakEvenGuests - guests} more guests/day to break even.` : `${guests - res.breakEvenGuests} guests/day above breakeven.`}
-                  {" "}Each additional guest adds ${(res.avgTicket*(1-(cfg.cogsFoodPct+cfg.cogsPackagingPct)/100-cfg.ccFeePct/100)).toFixed(2)}/day in margin.
+                  {" "}Each additional guest adds ${additionalGuestMargin.toFixed(2)}/day in margin.
                 </div>
               </div>
             </div>
@@ -688,7 +784,7 @@ export default function BurritoBearSim() {
           day={modal}
           dayConfig={days[modal]}
           curve={curves[modal]}
-          guestsPerDay={guests}
+          guestsPerDay={inStoreGuestsForDay(modal, guests, cfg)}
           avgTicket={res.avgTicket}
           onClose={() => setModal(null)}
           onCurveChange={newCurve => setCurves(c => ({ ...c, [modal]: newCurve }))}
